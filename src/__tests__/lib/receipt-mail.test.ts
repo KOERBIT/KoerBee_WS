@@ -12,7 +12,8 @@ describe('Quittungs-Mail: Signatur', () => {
   })
   it('setzt Anrede (escaped) vor und Signatur hinter die Quittung', () => {
     const out = composeReceiptMailBody('<html><body><div>Q</div></body></html>', 'Laden <b>X</b>')
-    expect(out).toMatch(/<body>.*Hallo Laden &lt;b&gt;X&lt;\/b&gt;/s)
+    expect(out).toContain('Hallo Laden &lt;b&gt;X&lt;/b&gt;')
+    expect(out.indexOf('<body>')).toBeLessThan(out.indexOf('Hallo'))
     expect(out.indexOf('<div>Q</div>')).toBeLessThan(out.indexOf('Süße Grüße'))
   })
 })
