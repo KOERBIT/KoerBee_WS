@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 
 type Tab = 'verkauf' | 'kommission' | 'paypal' | 'artikel' | 'ausgaben' | 'laeden' | 'uebersicht' | 'lagerkorrektionen'
 
-interface CommissionStore { id: string; name: string; createdAt: string }
+interface CommissionStore { id: string; name: string; email?: string | null; createdAt: string }
 interface Product { id: string; name: string; unit: string; price: number; description: string | null; fillAmount: number | null; fillUnit: string | null; stockQuantity: number; shopVisible?: boolean; shopName?: string | null; shopNameEn?: string | null; imageUrl?: string | null; shopPrice?: number | null; shopSortOrder?: number }
 interface SaleItem { id: string; product: Product; quantity: number; price: number; total: number }
 interface Sale { id: string; date: string; customerName: string | null; customerEmail?: string | null; total: number; notes: string | null; items: SaleItem[]; commissionStore?: CommissionStore | null; customer?: { email: string | null } | null; receipt?: { number: number; paymentMethod: string; emailedAt: string | null } | null }
@@ -125,6 +125,8 @@ export default function KassenbuchPage() {
   const [sellQtys, setSellQtys] = useState<Record<string, number>>({})
   const [sellPrices, setSellPrices] = useState<Record<string, number>>({})
   const [sellName, setSellName] = useState('')
+  const [sellEmail, setSellEmail] = useState('')
+  const [newStoreEmail, setNewStoreEmail] = useState('')
   const [sellDate, setSellDate] = useState(new Date().toISOString().slice(0, 10))
   const [sellingCons, setSellingCons] = useState(false)
   const [sellStockError, setSellStockError] = useState<{ productName: string; requested: number; available: number }[]>([])
@@ -225,6 +227,7 @@ export default function KassenbuchPage() {
     setCommissionStores(stores)
     setStockLowThreshold(shopSettings.stockLowThreshold ?? 5)
     setLoading(false)
+    return s as Sale[]
   }, [])
 
   useEffect(() => { load() }, [load])
@@ -452,6 +455,7 @@ export default function KassenbuchPage() {
     setSellQtys(qtys)
     setSellPrices(prices)
     setSellName('')
+    setSellEmail(c.commissionStore?.email ?? '')
     setSellDate(new Date().toISOString().slice(0, 10))
     setSellStockError([])
     setSellConsignment(c)
@@ -472,7 +476,7 @@ export default function KassenbuchPage() {
     const res = await fetch(`/api/kassenbuch/consignments/${sellConsignment.id}/sell`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ customerName: sellName || null, date: sellDate, items }),
+      body: JSON.stringify({ customerName: sellName || null, customerEmail: sellEmail.trim() || null, date: sellDate, items }),
     })
     setSellingCons(false)
     if (res.status === 409) {
@@ -485,8 +489,12 @@ export default function KassenbuchPage() {
       }
       return
     }
+    const { saleId } = await res.json().catch(() => ({ saleId: null }))
     setSellConsignment(null)
-    load()
+    const fresh = await load()
+    // Direkt zur Quittung (Download/Druck/E-Mail), E-Mail ist vom Laden vorausgefüllt.
+    const created = saleId ? fresh.find(x => x.id === saleId) : null
+    if (created) openReceipt(created)
   }
 
   function openCorrect(c: Consignment) {
@@ -528,7 +536,7 @@ export default function KassenbuchPage() {
     setReceiptMeta(null)
     const initialPayment = (sale.receipt?.paymentMethod === 'ueberweisung' ? 'ueberweisung' : 'bar') as 'bar' | 'ueberweisung'
     setReceiptPayment(initialPayment)
-    setReceiptEmail(sale.customerEmail ?? sale.customer?.email ?? '')
+    setReceiptEmail(sale.customerEmail ?? sale.commissionStore?.email ?? sale.customer?.email ?? '')
     setReceiptBusy(true)
     const res = await fetch(`/api/kassenbuch/sales/${sale.id}/receipt`, {
       method: 'POST',
@@ -793,13 +801,14 @@ export default function KassenbuchPage() {
       const res = await fetch('/api/kassenbuch/commission-stores', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newStoreName }),
+        body: JSON.stringify({ name: newStoreName, email: newStoreEmail.trim() || null }),
       })
       if (!res.ok) {
         alert((await res.json()).error || 'Fehler beim Erstellen des Ladens')
         return
       }
       setNewStoreName('')
+      setNewStoreEmail('')
       load()
     } catch (err) {
       console.error(err)
@@ -807,6 +816,18 @@ export default function KassenbuchPage() {
     } finally {
       setSavingStore(false)
     }
+  }
+
+  const updateStoreEmail = async (store: CommissionStore, value: string) => {
+    const email = value.trim()
+    if (email === (store.email ?? '')) return
+    const res = await fetch(`/api/kassenbuch/commission-stores/${store.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email || null }),
+    })
+    if (!res.ok) { alert('Ungültige E-Mail-Adresse'); load(); return }
+    load()
   }
 
   const deleteStore = async (storeId: string) => {
@@ -1482,8 +1503,16 @@ export default function KassenbuchPage() {
             <h2 className="text-[17px] font-semibold text-zinc-900 mb-4">Kommissionsläden</h2>
             <div className="space-y-2 mb-4">
               {commissionStores.map(store => (
-                <div key={store.id} className="flex items-center justify-between px-4 py-3 bg-zinc-50 rounded-lg">
-                  <span className="text-[14px] text-zinc-900">{store.name}</span>
+                <div key={store.id} className="flex items-center justify-between gap-3 px-4 py-3 bg-zinc-50 rounded-lg">
+                  <span className="text-[14px] text-zinc-900 shrink-0">{store.name}</span>
+                  <input
+                    type="email"
+                    key={store.email ?? ''}
+                    defaultValue={store.email ?? ''}
+                    placeholder="E-Mail für Quittungen"
+                    onBlur={(e) => updateStoreEmail(store, e.target.value)}
+                    className="flex-1 min-w-0 px-2 py-1 border border-zinc-200 rounded-lg text-[13px] bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
                   <button
                     onClick={() => deleteStore(store.id)}
                     className="text-[12px] text-rose-600 hover:text-rose-700 font-medium"
@@ -1493,7 +1522,7 @@ export default function KassenbuchPage() {
                 </div>
               ))}
             </div>
-            <div className="flex gap-2">
+            <div className="flex gap-2 flex-wrap">
               <input
                 type="text"
                 value={newStoreName}
@@ -1501,6 +1530,14 @@ export default function KassenbuchPage() {
                 onKeyPress={(e) => e.key === 'Enter' && saveStore()}
                 placeholder="Neuer Laden (z.B. Bäckerei Müller)"
                 className="flex-1 px-3 py-2 border border-zinc-200 rounded-lg text-[14px] focus:outline-none focus:ring-2 focus:ring-amber-500"
+                disabled={savingStore}
+              />
+              <input
+                type="email"
+                value={newStoreEmail}
+                onChange={(e) => setNewStoreEmail(e.target.value)}
+                placeholder="E-Mail (optional)"
+                className="flex-1 min-w-[180px] px-3 py-2 border border-zinc-200 rounded-lg text-[14px] focus:outline-none focus:ring-2 focus:ring-amber-500"
                 disabled={savingStore}
               />
               <button
@@ -2192,6 +2229,12 @@ export default function KassenbuchPage() {
                   <input type="date" value={sellDate} onChange={e => setSellDate(e.target.value)}
                     className="w-full border border-zinc-200 rounded-lg px-3 py-2 text-[13px] focus:outline-none focus:ring-2 focus:ring-amber-200" />
                 </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-semibold text-zinc-500 uppercase block mb-1">E-Mail für Quittung (optional)</label>
+                <input type="email" value={sellEmail} onChange={e => setSellEmail(e.target.value)} placeholder="laden@example.de"
+                  className="w-full border border-zinc-200 rounded-lg px-3 py-2 text-[13px] focus:outline-none focus:ring-2 focus:ring-amber-200" />
               </div>
 
               {sellConsignment.items.map(item => {

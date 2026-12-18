@@ -48,7 +48,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const receipt = await prisma.saleReceipt.findUnique({ where: { saleId: id } })
   if (!receipt) return NextResponse.json({ error: 'Keine Quittung' }, { status: 404 })
 
-  const html = renderReceiptHtml(sale, receipt)
+  const html = await renderReceiptHtml(sale, receipt)
   const download = req.nextUrl.searchParams.get('dl') === '1'
   const fileName = receiptFileName(receipt.number, sale.date)
   return new NextResponse(html, {

@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma'
-import { renderSaleReceipt, formatReceiptNumber, PaymentMethod } from './render'
+import { renderSaleReceipt, formatReceiptNumber, PaymentMethod, ReceiptRenderOptions } from './render'
+import { paypalQrDataUri } from './qr'
 
 export const PAYMENT_METHODS: PaymentMethod[] = ['bar', 'ueberweisung']
 
@@ -38,10 +39,12 @@ export async function ensureReceipt(userId: string, saleId: string, paymentMetho
 }
 
 /** Rendert das Quittungs-HTML aus Verkaufsdaten + gespeicherter Quittung. */
-export function renderReceiptHtml(
+export async function renderReceiptHtml(
   sale: SaleWithItems,
   receipt: { number: number; paymentMethod: string },
-): string {
+  opts: ReceiptRenderOptions = {},
+): Promise<string> {
+  const qrSrc = opts.qrSrc ?? await paypalQrDataUri()
   return renderSaleReceipt({
     number: receipt.number,
     date: sale.date,
@@ -55,7 +58,7 @@ export function renderReceiptHtml(
     total: sale.total,
     paymentMethod: normalizePaymentMethod(receipt.paymentMethod),
     notes: sale.notes,
-  })
+  }, { ...opts, qrSrc })
 }
 
 export function receiptFileName(number: number, date: Date): string {

@@ -17,7 +17,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   })
   if (!consignment) return NextResponse.json({ error: 'Nicht gefunden' }, { status: 404 })
 
-  const { customerName, date, items } = await req.json()
+  const { customerName, customerEmail, date, items } = await req.json()
+  const email = typeof customerEmail === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim()) ? customerEmail.trim() : null
   const requested = (items as { id: string; quantity: number; price: number }[] | undefined) ?? []
   const toSell = requested.filter(i => i.quantity > 0)
   if (toSell.length === 0) return NextResponse.json({ error: 'Keine Positionen' }, { status: 400 })
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const locationLabel = consignment.commissionStore?.name || consignment.locationName
 
   try {
-    const updated = await prisma.$transaction(async (tx) => {
+    const { updated, saleId } = await prisma.$transaction(async (tx) => {
       // Lager erneut prüfen (TOCTOU-Schutz)
       const productIds = resolved.map(r => r.item.productId)
       const freshProducts = await tx.product.findMany({ where: { id: { in: productIds } } })
@@ -59,11 +60,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         }
       }
 
-      await tx.sale.create({
+      const sale = await tx.sale.create({
         data: {
           userId: session.user.id,
           date: date ? new Date(date) : new Date(),
           customerName: customerName || locationLabel || null,
+          customerEmail: email,
           customerId: consignment.customerId,
           commissionStoreId: consignment.commissionStoreId,
           consignmentId: consignment.id,
@@ -97,14 +99,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         return sold + ci.returnedQuantity >= ci.quantity - 1e-9
       })
 
-      return tx.consignment.update({
+      const updated = await tx.consignment.update({
         where: { id: consignment.id },
         data: { status: fullyClosed ? 'settled' : consignment.status },
         include: { items: { include: { product: true } }, customer: true, commissionStore: true },
       })
+      return { updated, saleId: sale.id }
     })
 
-    return NextResponse.json(updated)
+    return NextResponse.json({ ...updated, saleId })
   } catch (err) {
     const msg = err instanceof Error ? err.message : ''
     if (msg.startsWith('insufficient_stock:')) {

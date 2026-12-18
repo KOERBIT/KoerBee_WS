@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer'
-import { getSmtpConfigForUser } from '@/lib/receipt/mail'
+import { getSmtpConfigForUser, signatureHtml } from '@/lib/receipt/mail'
 import { t, Locale } from './i18n'
 
 export function escapeHtml(str: string): string {
@@ -31,7 +31,7 @@ export async function sendShopEmail(args: SendShopEmailArgs): Promise<void> {
     from: cfg.user,
     to: args.to,
     subject: args.subject,
-    html: args.html,
+    html: args.html + signatureHtml(),
   })
 }
 

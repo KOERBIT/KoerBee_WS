@@ -1,4 +1,5 @@
 import { LOGO_DATA_URI, SIGNATURE_DATA_URI } from './assets'
+import { BRAND } from './brand'
 
 // Erzeugt eine ausgefüllte Quittung (HTML) aus den Verkaufsdaten. Basiert auf der
 // Vorlage Quittung_KoerBee.html, unterstützt aber beliebig viele Positionen.
@@ -20,6 +21,16 @@ export interface ReceiptData {
   total: number
   paymentMethod: PaymentMethod
   notes?: string | null
+}
+
+// Bildquellen: im Browser/Anhang als Data-URI, in der Mail-Body per cid (Gmail & Co.
+// blockieren Data-URIs in <img>).
+export interface ReceiptRenderOptions {
+  logoSrc?: string
+  signatureSrc?: string
+  qrSrc?: string
+  /** Druck-Button weglassen (E-Mail-Body). */
+  hideToolbar?: boolean
 }
 
 function esc(s: string): string {
@@ -92,6 +103,9 @@ const STYLE = `
   .sign-box img { height:55px; width:auto; display:block; margin:4px auto 0; }
   .sign-caption { padding-top:4px; font-size:11px; color:var(--muted); }
   .footer-thanks { text-align:center; font-size:12.5px; margin-top:20px; font-style:italic; }
+  .pay { display:flex; justify-content:space-between; align-items:center; gap:12px; font-size:12px; line-height:1.7; }
+  .pay a { color:var(--ink); }
+  .pay .qr { width:84px; height:84px; }
   @media print {
     body { background:#fff; }
     .toolbar { display:none; }
@@ -100,7 +114,10 @@ const STYLE = `
   }
 `
 
-export function renderSaleReceipt(data: ReceiptData): string {
+export function renderSaleReceipt(data: ReceiptData, opts: ReceiptRenderOptions = {}): string {
+  const logoSrc = opts.logoSrc ?? LOGO_DATA_URI
+  const signatureSrc = opts.signatureSrc ?? SIGNATURE_DATA_URI
+  const qrSrc = opts.qrSrc
   const nr = formatReceiptNumber(data.number, data.date)
   const barChecked = data.paymentMethod === 'bar'
   const ueChecked = data.paymentMethod === 'ueberweisung'
@@ -129,12 +146,12 @@ export function renderSaleReceipt(data: ReceiptData): string {
   <style>${STYLE}</style>
 </head>
 <body>
-  <div class="toolbar">
+${opts.hideToolbar ? '' : `  <div class="toolbar">
     <button onclick="window.print()">Drucken / als PDF speichern</button>
-  </div>
+  </div>`}
   <div class="receipt">
     <div class="logo-wrap">
-      <img src="${LOGO_DATA_URI}" alt="KörBee Logo">
+      <img src="${logoSrc}" alt="KörBee Logo">
     </div>
     <div class="addr">
       <div class="name">Thomas Körbe</div>
@@ -158,11 +175,20 @@ export function renderSaleReceipt(data: ReceiptData): string {
     </div>${notesHtml}
     <div class="sign-block">
       <div class="sign-box">
-        <img src="${SIGNATURE_DATA_URI}" alt="Unterschrift">
+        <img src="${signatureSrc}" alt="Unterschrift">
         <div class="sign-caption">Unterschrift</div>
       </div>
     </div>
     <div class="footer-thanks">Vielen Dank für deinen Einkauf!</div>
+    <hr class="dashed">
+    <div class="pay">
+      <div class="pay-text">
+        <div>🌐 <a href="${BRAND.siteUrl}">${BRAND.siteUrl.replace('https://', '')}</a></div>
+        <div>PayPal: ${BRAND.paypalEmail}</div>
+        <div><a href="${BRAND.paypalMeUrl}">${BRAND.paypalMeUrl.replace('https://', '')}</a></div>
+      </div>${qrSrc ? `
+      <img class="qr" src="${qrSrc}" alt="PayPal QR-Code" width="84" height="84">` : ''}
+    </div>
   </div>
 </body>
 </html>`

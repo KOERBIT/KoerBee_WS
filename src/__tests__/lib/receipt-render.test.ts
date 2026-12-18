@@ -16,3 +16,19 @@ describe('Quittung: Zeitzone Europe/Berlin', () => {
     expect(html).toContain('2027-0007')
   })
 })
+
+describe('Quittung: Kontakt & PayPal', () => {
+  const base = { number: 1, date: new Date('2026-12-01T10:00:00Z'), items: [], total: 0, paymentMethod: 'bar' as const }
+  it('enthält Webseite, PayPal-Adresse und paypal.me-Link', () => {
+    const html = renderSaleReceipt(base)
+    expect(html).toContain('https://koerbee.de')
+    expect(html).toContain('thomas.koerbe@gmx.de')
+    expect(html).toContain('https://paypal.me/KoerBee')
+  })
+  it('bindet den QR-Code nur mit Quelle ein und kann den Druck-Button ausblenden', () => {
+    expect(renderSaleReceipt(base)).not.toContain('class="qr"')
+    const html = renderSaleReceipt(base, { qrSrc: 'cid:qr', hideToolbar: true })
+    expect(html).toContain('src="cid:qr"')
+    expect(html).not.toContain('window.print()')
+  })
+})

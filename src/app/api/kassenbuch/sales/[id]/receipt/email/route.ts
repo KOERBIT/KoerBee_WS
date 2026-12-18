@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { ensureReceipt, renderReceiptHtml, normalizePaymentMethod, receiptFileName } from '@/lib/receipt/service'
 import { formatReceiptNumber } from '@/lib/receipt/render'
-import { getSmtpConfigForUser, sendReceiptMail } from '@/lib/receipt/mail'
+import { getSmtpConfigForUser, sendReceiptMail, composeReceiptMailBody, CID } from '@/lib/receipt/mail'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -16,14 +16,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const sale = await prisma.sale.findFirst({
     where: { id, userId: session.user.id },
-    include: { items: { include: { product: true } }, customer: true },
+    include: { items: { include: { product: true } }, customer: true, commissionStore: true },
   })
   if (!sale) return NextResponse.json({ error: 'Nicht gefunden' }, { status: 404 })
 
   let body: { to?: unknown; paymentMethod?: unknown } = {}
   try { body = await req.json() } catch { /* egal */ }
 
-  const to = (typeof body.to === 'string' && body.to.trim()) || sale.customer?.email || ''
+  const to = (typeof body.to === 'string' && body.to.trim()) || sale.customerEmail || sale.commissionStore?.email || sale.customer?.email || ''
   if (!to || !EMAIL_RE.test(to)) {
     return NextResponse.json({ error: 'no_recipient' }, { status: 422 })
   }
@@ -33,7 +33,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const paymentMethod = body.paymentMethod != null ? normalizePaymentMethod(body.paymentMethod) : undefined
   const receipt = await ensureReceipt(session.user.id, id, paymentMethod)
-  const html = renderReceiptHtml(sale, receipt)
+  const attachmentHtml = await renderReceiptHtml(sale, receipt)
+  const bodyHtml = composeReceiptMailBody(
+    await renderReceiptHtml(sale, receipt, {
+      logoSrc: `cid:${CID.logo}`, signatureSrc: `cid:${CID.signature}`, qrSrc: `cid:${CID.qr}`, hideToolbar: true,
+    }),
+    sale.customerName,
+  )
   const nr = formatReceiptNumber(receipt.number, sale.date)
 
   try {
@@ -41,7 +47,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       cfg,
       to,
       subject: `Deine Quittung ${nr} – Imkerei KörBee`,
-      html,
+      bodyHtml,
+      attachmentHtml,
       fileName: receiptFileName(receipt.number, sale.date),
       senderName: 'Imkerei KörBee',
     })
@@ -58,6 +65,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   // damit sie für spätere Mailingaktionen zur Verfügung steht.
   if (!sale.customerEmail) {
     await prisma.sale.update({ where: { id }, data: { customerEmail: to } })
+  }
+  if (sale.commissionStoreId && !sale.commissionStore?.email) {
+    await prisma.commissionStore.update({ where: { id: sale.commissionStoreId }, data: { email: to } })
   }
   if (sale.customerId && !sale.customer?.email) {
     await prisma.customer.update({ where: { id: sale.customerId }, data: { email: to } })

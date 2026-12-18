@@ -3,6 +3,8 @@ import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
 export async function GET() {
   const session = await getServerSession(authOptions)
 
@@ -39,7 +41,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const { name } = await request.json()
+    const { name, email } = await request.json()
 
     if (!name || typeof name !== 'string' || name.trim().length === 0) {
       return NextResponse.json(
@@ -48,9 +50,15 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const cleanEmail = typeof email === 'string' ? email.trim() : ''
+    if (cleanEmail && !EMAIL_RE.test(cleanEmail)) {
+      return NextResponse.json({ error: 'invalid_email' }, { status: 400 })
+    }
+
     const store = await prisma.commissionStore.create({
       data: {
         name: name.trim(),
+        email: cleanEmail || null,
         userId: session.user.id,
       },
     })
